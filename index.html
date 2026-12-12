@@ -24,19 +24,25 @@
   const CSV_URL_FACTURAS = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRXbQQ1ruT8o29mmjjYTsEQ8RRABHSB8A8hqj0LtBuJzR-xM6dT9_s9NuupFRT8bg/pub?gid=1159783108&single=true&output=csv";
 
   /* ------------------------------------------------------------
+     1c) "https://docs.google.com/spreadsheets/d/e/2PACX-1vR5UMBzUDNdIlvj7pffE9nV-M8-cHzaL40byFZghruCSZHnumTG3Gfy2usg9rdqdud-QyvgMpV6Ab5Q/pub?output=csv"
+     ------------------------------------------------------------ */
+  const CSV_URL_REMITOS = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR5UMBzUDNdIlvj7pffE9nV-M8-cHzaL40byFZghruCSZHnumTG3Gfy2usg9rdqdud-QyvgMpV6Ab5Q/pub?output=csv";
+
+  /* ------------------------------------------------------------
      2) Usuarios permitidos. Agregá los que necesites.
-        "vistas" controla a qué pestañas puede entrar cada uno:
-          - ["ventas","facturas"] → ve las dos pestañas
-          - ["ventas"]            → ve solo Ventas
-          - ["facturas"]          → ve solo Facturas pendientes
-        Si no ponés "vistas", esa persona ve las dos por defecto.
+        "vistas" controla a qué pestañas puede entrar cada uno.
+        Opciones: "ventas", "facturas", "remitos". Ejemplos:
+          - ["ventas","facturas","remitos"] → ve las tres
+          - ["facturas","remitos"]          → ve esas dos
+          - ["remitos"]                     → ve solo Remitos
+        Si no ponés "vistas", esa persona ve todas por defecto.
         OJO: esto NO es seguridad real, ver aviso en el chat.
      ------------------------------------------------------------ */
   const USUARIOS = [
-    { user: "ventas", pass: "Sthal2026", vistas: ["ventas", "facturas"] },
-    { user: "gerencia", pass: "Sthal2026", vistas: ["ventas", "facturas"] },
-    { user: "fede", pass: "Facturas", vistas: ["facturas"] },
-    { user: "maria", pass: "Facturas", vistas: ["facturas"] }
+    { user: "ventas", pass: "Sthal2026", vistas: ["ventas", "facturas", "remitos"] },
+    { user: "gerencia", pass: "Sthal2026", vistas: ["ventas", "facturas", "remitos"] },
+    { user: "fede", pass: "Facturas", vistas: ["facturas", "remitos"] },
+    { user: "maria", pass: "Facturas", vistas: ["facturas", "remitos"] }
   ];
 </script>
 <style>
@@ -205,6 +211,12 @@
     color:var(--paper);
   }
   .tab-btn:not(.active):hover{border-color:var(--brass); color:var(--ink);}
+  .view-note{
+    font-size:12.5px;
+    color:var(--ink-soft);
+    margin:0 0 14px;
+  }
+  .amount-empty{color:var(--ink-soft); opacity:.55;}
 
   .filters{
     display:flex;
@@ -360,6 +372,7 @@
     <div class="tabs">
       <button class="tab-btn active" id="tab-btn-ventas">Ventas</button>
       <button class="tab-btn" id="tab-btn-facturas">Facturas pendientes de pago</button>
+      <button class="tab-btn" id="tab-btn-remitos">Remitos</button>
     </div>
 
     <!-- ============ VISTA: VENTAS ============ -->
@@ -437,6 +450,46 @@
       </div>
     </div>
 
+    <!-- ============ VISTA: REMITOS ============ -->
+    <div id="view-remitos" style="display:none;">
+      <p class="view-note">Trabajos realizados que todavía no se cobraron ni se facturaron.</p>
+
+      <div class="filters">
+        <div class="filter-group">
+          <label for="filter-cliente-rem">Cliente</label>
+          <input type="text" id="filter-cliente-rem" placeholder="Buscar por cliente…" list="lista-clientes-rem">
+          <datalist id="lista-clientes-rem"></datalist>
+        </div>
+        <div class="filter-group">
+          <label for="filter-responsable-rem">Responsable</label>
+          <select id="filter-responsable-rem">
+            <option value="todos">Todos</option>
+          </select>
+        </div>
+        <button class="btn-clear" id="btn-clear-filters-rem">Limpiar filtros</button>
+      </div>
+
+      <div class="totals" id="totals-rem"></div>
+
+      <div class="table-wrap">
+        <div id="state-msg-rem">Cargando datos…</div>
+        <table id="data-table-rem" style="display:none;">
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>Cliente</th>
+              <th>Valor USD</th>
+              <th>Valor en pesos</th>
+              <th>Tipo de trabajo</th>
+              <th>Observaciones</th>
+              <th>Responsable</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-rem"></tbody>
+        </table>
+      </div>
+    </div>
+
     <footer>Última actualización: <span id="last-update" class="mono">—</span></footer>
   </div>
 
@@ -445,12 +498,15 @@
   const ledgerScreen = document.getElementById('ledger-screen');
   const loginError = document.getElementById('login-error');
 
+  const TODAS_LAS_VISTAS = ['ventas', 'facturas', 'remitos'];
+
   // Login persiste solo durante la pestaña abierta (sessionStorage)
   function checkSession(){
     const saved = sessionStorage.getItem('deudas_user');
     const vistasSaved = sessionStorage.getItem('deudas_vistas');
     if(saved){
-      const vistas = vistasSaved ? JSON.parse(vistasSaved) : ['ventas', 'facturas'];
+      let vistas = TODAS_LAS_VISTAS;
+      try{ if(vistasSaved) vistas = JSON.parse(vistasSaved); }catch(e){}
       showLedger(saved, vistas);
     }
   }
@@ -463,7 +519,7 @@
     const p = document.getElementById('pass').value;
     const match = USUARIOS.find(x => x.user === u && x.pass === p);
     if(match){
-      const vistas = match.vistas || ['ventas', 'facturas'];
+      const vistas = match.vistas || TODAS_LAS_VISTAS;
       sessionStorage.setItem('deudas_user', u);
       sessionStorage.setItem('deudas_vistas', JSON.stringify(vistas));
       loginError.textContent = '';
@@ -483,9 +539,11 @@
   });
 
   document.getElementById('btn-refresh').addEventListener('click', () => {
-    const vistas = JSON.parse(sessionStorage.getItem('deudas_vistas') || '["ventas","facturas"]');
+    let vistas = TODAS_LAS_VISTAS;
+    try{ vistas = JSON.parse(sessionStorage.getItem('deudas_vistas')) || TODAS_LAS_VISTAS; }catch(e){}
     if(vistas.includes('ventas')) loadData();
     if(vistas.includes('facturas') && facturasLoaded) loadFacturas();
+    if(vistas.includes('remitos') && remitosLoaded) loadRemitos();
   });
   document.getElementById('filter-cliente').addEventListener('input', applyFilters);
   document.getElementById('filter-entregado').addEventListener('change', applyFilters);
@@ -495,27 +553,33 @@
     applyFilters();
   });
 
-  // ---- Pestañas Ventas / Facturas ----
-  const tabBtnVentas = document.getElementById('tab-btn-ventas');
-  const tabBtnFacturas = document.getElementById('tab-btn-facturas');
-  const viewVentas = document.getElementById('view-ventas');
-  const viewFacturas = document.getElementById('view-facturas');
+  // ---- Pestañas Ventas / Facturas / Remitos ----
+  const tabBtns = {
+    ventas: document.getElementById('tab-btn-ventas'),
+    facturas: document.getElementById('tab-btn-facturas'),
+    remitos: document.getElementById('tab-btn-remitos')
+  };
+  const views = {
+    ventas: document.getElementById('view-ventas'),
+    facturas: document.getElementById('view-facturas'),
+    remitos: document.getElementById('view-remitos')
+  };
+  let ventasLoaded = false;
   let facturasLoaded = false;
+  let remitosLoaded = false;
 
-  tabBtnVentas.addEventListener('click', () => {
-    tabBtnVentas.classList.add('active');
-    tabBtnFacturas.classList.remove('active');
-    viewVentas.style.display = 'block';
-    viewFacturas.style.display = 'none';
-  });
+  // Muestra una vista, marca su pestaña como activa y la carga si todavía no se cargó
+  function activateView(name){
+    TODAS_LAS_VISTAS.forEach(v => {
+      tabBtns[v].classList.toggle('active', v === name);
+      views[v].style.display = (v === name) ? 'block' : 'none';
+    });
+    if(name === 'ventas' && !ventasLoaded){ loadData(); }
+    if(name === 'facturas' && !facturasLoaded){ loadFacturas(); }
+    if(name === 'remitos' && !remitosLoaded){ loadRemitos(); }
+  }
 
-  tabBtnFacturas.addEventListener('click', () => {
-    tabBtnFacturas.classList.add('active');
-    tabBtnVentas.classList.remove('active');
-    viewVentas.style.display = 'none';
-    viewFacturas.style.display = 'block';
-    if(!facturasLoaded){ loadFacturas(); }
-  });
+  TODAS_LAS_VISTAS.forEach(v => tabBtns[v].addEventListener('click', () => activateView(v)));
 
   document.getElementById('filter-cliente-fact').addEventListener('input', applyFiltersFacturas);
   document.getElementById('filter-responsable').addEventListener('change', applyFiltersFacturas);
@@ -525,6 +589,14 @@
     document.getElementById('filter-responsable').value = 'todos';
     document.getElementById('filter-nota').value = 'todos';
     applyFiltersFacturas();
+  });
+
+  document.getElementById('filter-cliente-rem').addEventListener('input', applyFiltersRemitos);
+  document.getElementById('filter-responsable-rem').addEventListener('change', applyFiltersRemitos);
+  document.getElementById('btn-clear-filters-rem').addEventListener('click', () => {
+    document.getElementById('filter-cliente-rem').value = '';
+    document.getElementById('filter-responsable-rem').value = 'todos';
+    applyFiltersRemitos();
   });
 
   // Estado en memoria: todas las filas ya parseadas (sin las "Completo"), headers y columnas detectadas
@@ -537,27 +609,19 @@
     ledgerScreen.style.display = 'block';
     document.getElementById('who-user').textContent = username;
 
-    const puedeVentas = vistas.includes('ventas');
-    const puedeFacturas = vistas.includes('facturas');
+    // Solo quedan disponibles las vistas permitidas (y que existan)
+    const permitidas = TODAS_LAS_VISTAS.filter(v => vistas.includes(v));
 
-    tabBtnVentas.style.display = puedeVentas ? '' : 'none';
-    tabBtnFacturas.style.display = puedeFacturas ? '' : 'none';
-    // Si solo tiene acceso a una vista, ni siquiera mostramos la barra de pestañas
-    document.querySelector('.tabs').style.display = (puedeVentas && puedeFacturas) ? 'flex' : 'none';
+    TODAS_LAS_VISTAS.forEach(v => {
+      tabBtns[v].style.display = permitidas.includes(v) ? '' : 'none';
+      views[v].style.display = 'none';
+    });
 
-    tabBtnVentas.classList.remove('active');
-    tabBtnFacturas.classList.remove('active');
+    // Si solo tiene acceso a una vista, no mostramos la barra de pestañas
+    document.querySelector('.tabs').style.display = permitidas.length > 1 ? 'flex' : 'none';
 
-    if(puedeVentas){
-      tabBtnVentas.classList.add('active');
-      viewVentas.style.display = 'block';
-      viewFacturas.style.display = 'none';
-      loadData();
-    } else if(puedeFacturas){
-      tabBtnFacturas.classList.add('active');
-      viewFacturas.style.display = 'block';
-      viewVentas.style.display = 'none';
-      loadFacturas();
+    if(permitidas.length){
+      activateView(permitidas[0]);
     }
   }
 
@@ -640,6 +704,7 @@
         clientes.map(c => `<option value="${escapeHtml(c)}"></option>`).join('');
     }
 
+    ventasLoaded = true;
     applyFilters();
     document.getElementById('last-update').textContent = new Date().toLocaleString('es-AR');
   }
@@ -883,6 +948,140 @@
       stateMsg.className = '';
       stateMsg.style.display = 'block';
       stateMsg.textContent = 'No hay facturas que coincidan con este filtro.';
+      table.style.display = 'none';
+      return;
+    }
+
+    stateMsg.style.display = 'none';
+    table.style.display = 'table';
+  }
+
+  // ================== VISTA: REMITOS ==================
+  let ALL_ROWS_REM = [];
+  let COLS_REM = {};
+
+  function loadRemitos(){
+    const stateMsg = document.getElementById('state-msg-rem');
+    const table = document.getElementById('data-table-rem');
+    table.style.display = 'none';
+    stateMsg.style.display = 'block';
+    stateMsg.className = '';
+    stateMsg.textContent = 'Cargando datos…';
+
+    if(!CSV_URL_REMITOS || CSV_URL_REMITOS.indexOf('PEGA_AQUI') !== -1){
+      stateMsg.className = 'error';
+      stateMsg.textContent = 'Falta configurar CSV_URL_REMITOS con el link de la planilla de remitos publicada.';
+      return;
+    }
+
+    Papa.parse(CSV_URL_REMITOS, {
+      download: true,
+      header: true,
+      skipEmptyLines: true,
+      complete: function(results){
+        prepareRemitos(results.data, results.meta.fields || []);
+      },
+      error: function(err){
+        stateMsg.className = 'error';
+        stateMsg.textContent = 'No se pudo cargar la planilla de remitos. Verificá que esté publicada como CSV y que la URL sea correcta.';
+        console.error(err);
+      }
+    });
+  }
+
+  function prepareRemitos(rows, headers){
+    const stateMsg = document.getElementById('state-msg-rem');
+    if(!rows.length || !headers.length){
+      stateMsg.className = 'error';
+      stateMsg.textContent = 'La planilla de remitos está vacía o no tiene encabezados en la primera fila.';
+      return;
+    }
+
+    COLS_REM = {
+      fecha: headers.find(h => /fecha/i.test(h)),
+      cliente: headers.find(h => /cliente/i.test(h)),
+      usd: headers.find(h => /usd|d[oó]lar/i.test(h)),
+      pesos: headers.find(h => /peso|ars/i.test(h)),
+      tipo: headers.find(h => /tipo|trabajo/i.test(h)),
+      obs: headers.find(h => /observ/i.test(h)),
+      resp: headers.find(h => /responsable/i.test(h)),
+    };
+
+    // La planilla tiene filas vacías con formato: nos quedamos solo con las que tienen cliente
+    ALL_ROWS_REM = rows.filter(r => String(r[COLS_REM.cliente] || '').trim() !== '');
+
+    // Autocompletado de clientes
+    const clientes = [...new Set(ALL_ROWS_REM.map(r => String(r[COLS_REM.cliente]).trim()))].sort();
+    document.getElementById('lista-clientes-rem').innerHTML =
+      clientes.map(c => `<option value="${escapeHtml(c)}"></option>`).join('');
+
+    // Responsables: valores distintos de la columna (sin distinguir mayúsculas/minúsculas)
+    const vistos = new Map();
+    ALL_ROWS_REM.forEach(r => {
+      const nombre = String(r[COLS_REM.resp] || '').trim();
+      if(nombre && !vistos.has(nombre.toLowerCase())) vistos.set(nombre.toLowerCase(), nombre);
+    });
+    const selResp = document.getElementById('filter-responsable-rem');
+    const valorPrevio = selResp.value;
+    selResp.innerHTML = '<option value="todos">Todos</option>' +
+      [...vistos.values()].sort().map(n => `<option value="${escapeHtml(n.toLowerCase())}">${escapeHtml(n)}</option>`).join('');
+    if(valorPrevio && [...selResp.options].some(o => o.value === valorPrevio)) selResp.value = valorPrevio;
+
+    remitosLoaded = true;
+    applyFiltersRemitos();
+    document.getElementById('last-update').textContent = new Date().toLocaleString('es-AR');
+  }
+
+  function applyFiltersRemitos(){
+    const clienteQ = document.getElementById('filter-cliente-rem').value.trim().toLowerCase();
+    const respQ = document.getElementById('filter-responsable-rem').value;
+
+    const filtered = ALL_ROWS_REM.filter(r => {
+      if(clienteQ && !String(r[COLS_REM.cliente] || '').toLowerCase().includes(clienteQ)) return false;
+      if(respQ !== 'todos' && String(r[COLS_REM.resp] || '').trim().toLowerCase() !== respQ) return false;
+      return true;
+    });
+
+    renderRemitos(filtered);
+  }
+
+  function renderRemitos(rows){
+    const table = document.getElementById('data-table-rem');
+    const tbody = document.getElementById('tbody-rem');
+    const totalsEl = document.getElementById('totals-rem');
+    const stateMsg = document.getElementById('state-msg-rem');
+
+    // Cada remito tiene solo valor en pesos o solo en USD: la celda sin valor se muestra con un guion
+    const celdaMonto = (valor, moneda) => {
+      const n = parseAmount(valor);
+      return n === 0
+        ? '<td class="amount amount-empty">—</td>'
+        : `<td class="amount">${formatCurrency(n, moneda)}</td>`;
+    };
+
+    tbody.innerHTML = rows.map(r => `<tr>
+      <td>${escapeHtml(r[COLS_REM.fecha] || '')}</td>
+      <td>${escapeHtml(r[COLS_REM.cliente] || '')}</td>
+      ${celdaMonto(r[COLS_REM.usd], 'USD')}
+      ${celdaMonto(r[COLS_REM.pesos], 'ARS')}
+      <td>${escapeHtml(r[COLS_REM.tipo] || '')}</td>
+      <td>${escapeHtml(r[COLS_REM.obs] || '')}</td>
+      <td>${escapeHtml(r[COLS_REM.resp] || '')}</td>
+    </tr>`).join('');
+
+    // ---- Indicadores (se recalculan según los filtros aplicados) ----
+    const totalUSD = rows.reduce((s, r) => s + parseAmount(r[COLS_REM.usd]), 0);
+    const totalARS = rows.reduce((s, r) => s + parseAmount(r[COLS_REM.pesos]), 0);
+
+    totalsEl.innerHTML = '';
+    totalsEl.appendChild(makeTotalCard('Cantidad de remitos', rows.length, false));
+    totalsEl.appendChild(makeTotalCard('Deuda total en pesos', formatCurrency(totalARS, 'ARS'), true));
+    totalsEl.appendChild(makeTotalCard('Deuda total en dólares', formatCurrency(totalUSD, 'USD'), true));
+
+    if(!rows.length){
+      stateMsg.className = '';
+      stateMsg.style.display = 'block';
+      stateMsg.textContent = 'No hay remitos que coincidan con este filtro.';
       table.style.display = 'none';
       return;
     }
